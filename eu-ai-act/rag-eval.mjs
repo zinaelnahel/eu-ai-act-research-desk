@@ -134,6 +134,18 @@ export function safeguardsOutcomes(results) {
   return counts;
 }
 
+// A fallback is a case where the desk withheld a generated answer and showed the cited evidence instead.
+// Anything else that did not pass (a wrong answer, a provider or request error) counts as a failure.
+export function smokeSummary(results) {
+  const passed = results.filter(row => row.passed).length;
+  const fallbacks = results.filter(row => !row.passed && ['rejected', 'abstained'].includes(row.status)).length;
+  return {passed, total: results.length, fallbacks, failures: results.length - passed - fallbacks};
+}
+
+export function smokeAnnotation({passed, total, fallbacks, failures}) {
+  return `::notice title=Hosted smoke summary::passed=${passed} total=${total} fallbacks=${fallbacks} failures=${failures}`;
+}
+
 async function main() {
   const hosted = process.argv[2] === '--hosted';
   const complete = createProvider();
@@ -157,6 +169,10 @@ async function main() {
     report.results = results.map(({generatedClaims, ...row}, index) => ({trial: index + 1, ...row}));
     report.outcomes = safeguardsOutcomes(results);
     console.log(JSON.stringify(report.outcomes));
+  }
+  if (hosted && process.argv.includes('--weekly-smoke')) {
+    report.summary = smokeSummary(results);
+    if (process.env.GITHUB_ACTIONS) console.log(smokeAnnotation(report.summary));
   }
   const output = process.argv[hosted ? 3 : 2];
   if (output) writeFileSync(output, JSON.stringify(report, null, 2) + '\n');
