@@ -21,9 +21,13 @@ async function showHostedSmoke() {
   const date = new Intl.DateTimeFormat('en', {dateStyle: 'medium', timeZone: 'UTC'}).format(new Date(latest.date));
   const weeklyRun = latest === weekly;
   const conclusion = latest.conclusion;
-  const outcome = weeklyRun
-    ? (conclusion === 'success' ? 'Passed' : conclusion === 'failure' ? 'Failed' : conclusion.replaceAll('_', ' '))
-    : latest.passed + ' of ' + latest.total + ' passed';
+  const counted = Number.isInteger(latest.passed) && Number.isInteger(latest.total);
+  const plural = (count, word) => Number.isInteger(count) && count > 0 ? count + ' ' + word + (count === 1 ? '' : 's') : '';
+  // Weekly runs from before the summary annotation existed only have a run conclusion.
+  const outcome = counted
+    ? [latest.passed + ' of ' + latest.total + ' passed', plural(latest.fallbacks, 'safe fallback'),
+      plural(latest.failures, 'failure')].filter(Boolean).join(' · ')
+    : conclusion === 'success' ? 'Passed' : conclusion === 'failure' ? 'Failed' : conclusion.replaceAll('_', ' ');
   hostedSmoke.href = weeklyRun ? latest.url : './hosted-smoke.json';
   hostedSmoke.textContent = (weeklyRun ? 'Weekly hosted smoke' : 'Recorded hosted smoke') + ' · ' + date + ' · ' + outcome;
 }

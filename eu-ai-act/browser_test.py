@@ -397,6 +397,24 @@ def test_evaluation_links_to_latest_hosted_smoke_run(open_page):
     assert_no_page_overflow(page)
 
 
+def test_evaluation_explains_safe_fallbacks_in_weekly_hosted_smoke(open_page):
+    page = open_page("/evaluation.html")
+    run_url = "https://github.com/zinaelnahel/eu-ai-act-research-desk/actions/runs/48"
+    page.route("**/hosted-smoke.json", lambda route: route.fulfill(json={"latest": {
+        "date": "2026-11-25T09:45:56Z", "passed": 17, "total": 19,
+        "fallbacks": [{"case": "incident-death", "reason": "invalid-draft"}],
+    }}))
+    page.route("**/api/smoke-status", lambda route: route.fulfill(json={"latest": {
+        "date": "2026-12-08T20:51:24Z", "conclusion": "failure", "url": run_url,
+        "passed": 18, "total": 19, "fallbacks": 1, "failures": 0,
+    }}))
+    page.reload()
+    link = page.get_by_role("link", name="Weekly hosted smoke · Dec 8, 2026 · 18 of 19 passed · 1 safe fallback")
+    expect(link).to_have_attribute("href", run_url)
+    expect(page.get_by_text("A safe fallback means")).to_be_visible()
+    assert_no_page_overflow(page)
+
+
 def test_evaluation_shows_recorded_hosted_result_without_a_weekly_run(open_page):
     page = open_page("/evaluation.html")
     page.route("**/api/smoke-status", lambda route: route.fulfill(json={"latest": None}))

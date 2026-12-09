@@ -1,11 +1,11 @@
 import {strict as assert} from 'node:assert';
 import {test} from 'node:test';
 import {answerRag, scoreLegalClaims, verifiedContext} from './rag.mjs';
-import {cases, feedbackCases, retrievalFeedbackCases, boundaryFeedbackCases, starterCases, semanticCases, scoreRag, safeguardsOutcomes} from './rag-eval.mjs';
+import {cases, feedbackCases, retrievalFeedbackCases, boundaryFeedbackCases, starterCases, semanticCases, scoreRag, safeguardsOutcomes, smokeSummary, smokeAnnotation} from './rag-eval.mjs';
 import {createProvider} from './rag-provider.mjs';
 import {desk} from './evaluate.mjs';
 import {createAnswerHandler} from '../api/answer.mjs';
-import {createSmokeStatusHandler} from '../api/smoke-status.mjs';
+import {createSmokeStatusHandler, parseSmokeSummary} from '../api/smoke-status.mjs';
 import {createAnswerLimit} from './answer-limit.mjs';
 import {resolveFollowUp} from '../public/eu-ai-act/follow-up.mjs';
 
@@ -125,16 +125,20 @@ for (const fixture of [...cases, ...feedbackCases, ...retrievalFeedbackCases, ..
 
 test('hosted smoke status uses the latest expanded run on main and preserves failures', async () => {
   const date = '2026-11-24T08:43:00Z';
+  const title = 'Ask AI starters and semantic boundaries';
   const runs = [
-    {id: 5, display_title: 'Ask AI starter smoke', conclusion: 'success'},
-    {id: 4, display_title: 'Ask AI starters and semantic boundaries', conclusion: 'failure', run_started_at: date},
-    {id: 3, display_title: 'Ask AI starters and semantic boundaries', conclusion: 'success', run_started_at: date},
+    {id: 7, display_title: title, head_branch: 'main', status: 'in_progress', conclusion: null, run_started_at: date},
+    {id: 6, display_title: title, head_branch: 'feature', status: 'completed', conclusion: 'success', run_started_at: date},
+    {id: 5, display_title: 'Ask AI starter smoke', head_branch: 'main', status: 'completed', conclusion: 'success'},
+    {id: 4, display_title: title, head_branch: 'main', status: 'completed', conclusion: 'failure', run_started_at: date},
+    {id: 3, display_title: title, head_branch: 'main', status: 'completed', conclusion: 'success', run_started_at: date},
   ];
   const request = new Request('https://example.test/api/smoke-status');
   const handler = createSmokeStatusHandler(async url => {
-    const {searchParams} = new URL(url);
-    assert.equal(searchParams.get('status'), 'completed');
-    assert.equal(searchParams.get('branch'), 'main');
+    const {pathname, searchParams} = new URL(url);
+    if (pathname.endsWith('/jobs')) return new Response(null, {status: 404});
+    assert.equal(searchParams.get('status'), null);
+    assert.equal(searchParams.get('branch'), null);
     return Response.json({workflow_runs: runs});
   });
   const response = await handler(request);
@@ -142,10 +146,54 @@ test('hosted smoke status uses the latest expanded run on main and preserves fai
   assert.deepEqual(await response.json(), {latest: {
     date, conclusion: 'failure', url: 'https://github.com/zinaelnahel/eu-ai-act-research-desk/actions/runs/4',
   }});
-  runs.length = 1;
+  runs.splice(3);
   assert.deepEqual(await (await handler(request)).json(), {latest: null});
   const unavailable = createSmokeStatusHandler(async () => new Response(null, {status: 429}));
   assert.equal((await unavailable(request)).status, 503);
+});
+
+test('hosted smoke status adds pass and fallback counts from the hosted job annotation', async () => {
+  const date = '2026-12-08T20:51:24Z';
+  const requested = [];
+  const handler = createSmokeStatusHandler(async url => {
+    const {pathname} = new URL(url);
+    requested.push(pathname);
+    if (pathname.endsWith('/runs/48/jobs')) {
+      return Response.json({jobs: [{id: 7, name: 'safeguards'}, {id: 9, name: 'hosted'}]});
+    }
+    if (pathname.endsWith('/check-runs/9/annotations')) {
+      return Response.json([{title: 'Other', message: 'passed=1 total=1 fallbacks=0 failures=0'},
+        {title: 'Hosted smoke summary', message: 'passed=18 total=19 fallbacks=1 failures=0'}]);
+    }
+    return Response.json({workflow_runs: [
+      {id: 48, display_title: 'Ask AI starters and semantic boundaries', head_branch: 'main', status: 'completed', conclusion: 'failure', run_started_at: date},
+    ]});
+  });
+  const body = await (await handler(new Request('https://example.test/api/smoke-status'))).json();
+  assert.deepEqual(body, {latest: {
+    date, conclusion: 'failure', url: 'https://github.com/zinaelnahel/eu-ai-act-research-desk/actions/runs/48',
+    passed: 18, total: 19, fallbacks: 1, failures: 0,
+  }});
+  assert.ok(requested.some(path => path.endsWith('/check-runs/9/annotations')));
+  const broken = createSmokeStatusHandler(async url => new URL(url).pathname.endsWith('/jobs')
+    ? Promise.reject(new Error('offline'))
+    : Response.json({workflow_runs: [{id: 48, display_title: 'Ask AI starters and semantic boundaries', head_branch: 'main', status: 'completed', conclusion: 'failure', run_started_at: date}]}));
+  assert.deepEqual(Object.keys((await (await broken(new Request('https://example.test/api/smoke-status'))).json()).latest),
+    ['date', 'conclusion', 'url']);
+});
+
+test('smoke summaries separate safe fallbacks from failures and reject inconsistent counts', () => {
+  const summary = smokeSummary([
+    {passed: true, status: 'answered'}, {passed: false, status: 'rejected'},
+    {passed: false, status: 'answered'}, {passed: false, reason: 'request-timeout'},
+  ]);
+  assert.deepEqual(summary, {passed: 1, total: 4, fallbacks: 1, failures: 2});
+  const annotation = smokeAnnotation(summary);
+  assert.equal(annotation, '::notice title=Hosted smoke summary::passed=1 total=4 fallbacks=1 failures=2');
+  assert.deepEqual(parseSmokeSummary(annotation.split('::').at(-1)), summary);
+  assert.equal(parseSmokeSummary('passed=19 total=19 fallbacks=1 failures=0'), null);
+  assert.equal(parseSmokeSummary('passed=1 total=1'), null);
+  assert.equal(parseSmokeSummary(undefined), null);
 });
 
 test('safeguards diagnostics distinguish recovery and fallback without draft text', async () => {

@@ -21,6 +21,7 @@
       <p id="metrics" role="status">Loading report…</p>
       <p id="precision"></p>
       <p><a id="hosted-smoke" href="https://github.com/zinaelnahel/eu-ai-act-research-desk/actions/workflows/starter-smoke.yml">Hosted answer checks · view run history</a></p>
+      <p class="legal-note">The weekly check asks the live model real questions. A safe fallback means the desk's review step withheld a generated answer it could not verify and showed the cited source passages instead. It is counted as not passed.</p>
       <p>Each case checks the expected first provision, required supporting sources, verbatim evidence and specified qualifiers. Unexpected or duplicate provisions fail the case. Optional sources are allowed only where the benchmark records why they are relevant. Abstentions have no precision score because they return no sources.</p>
       <div class="table-wrap" role="region" aria-label="Evaluation results" tabindex="0"><table><thead><tr><th scope="col">Question</th><th scope="col">Required</th><th scope="col">Returned</th><th scope="col">Precision</th><th scope="col">Outcome</th></tr></thead><tbody id="cases"></tbody></table></div>
       <p class="legal-note">These results describe this benchmark and edition. They do not establish accuracy across all possible questions.</p>
